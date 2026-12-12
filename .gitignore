@@ -1,0 +1,12 @@
+dist/
+node_modules/
+.env
+.env.*
+!.env.example
+*.xlsx
+*.xls
+*.csv
+*.dump
+*.backup
+*.sql.gz
+backups/

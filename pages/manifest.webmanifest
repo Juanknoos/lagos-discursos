@@ -1,0 +1,16 @@
+{
+  "id": "./",
+  "name": "LAGOS · Gestión de discursos públicos",
+  "short_name": "LAGOS",
+  "lang": "es-CO",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f3f6fa",
+  "theme_color": "#163049",
+  "icons": [
+    {"src":"icons/lagos-192.png","sizes":"192x192","type":"image/png","purpose":"any"},
+    {"src":"icons/lagos-512.png","sizes":"512x512","type":"image/png","purpose":"any"},
+    {"src":"icons/lagos-maskable-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}
+  ]
+}
