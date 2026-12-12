@@ -30,7 +30,11 @@ function refreshDirectory() {
   const generation = cloud.generation;
   directory.error = '';
   directory.busy = true;
-  const request = Promise.all(Object.entries(directoryCols).map(async ([kind, args]) => [kind, await readCloudRows(kind, ...args)]))
+  const archive = readCloudRows('directory_archive','kind,item_id','kind.asc,item_id.asc').catch(error => {
+    if (['PGRST205','42P01'].includes(error.code)) return [];
+    throw error;
+  });
+  const request = Promise.all([...Object.entries(directoryCols).map(async ([kind, args]) => [kind, await readCloudRows(kind, ...args)]), archive.then(rows => ['archive', rows])])
     .then(records => {
       if (generation === cloud.generation) directory.records = Object.fromEntries(records);
     }).catch(error => {
@@ -58,6 +62,10 @@ function directoryName(record) {
   return record.name ?? record.contact_name;
 }
 
+function isDirectoryArchived(kind,id) {
+  return directory.records?.archive.some(row => row.kind === kind && row.item_id === id) ?? false;
+}
+
 function congregationName(id) {
   return directory.records?.congregations.find(row => row.id === id)?.name ?? 'Sin congregación';
 }
@@ -71,6 +79,7 @@ function directoryRows() {
   const rows = directory.records?.[directory.kind] ?? [];
   const query = keyText(directory.query);
   const matching = rows.filter(row => {
+    if (isDirectoryArchived(directory.kind,row.id)) return false;
     const details = [directoryName(row), row.phone, row.location, row.raw_meeting_schedule, row.congregation_id ? congregationName(row.congregation_id) : ''];
     return keyText(details.filter(Boolean).join(' ')).includes(query);
   });
@@ -116,7 +125,7 @@ function directoryDetail(id, kind = directory.kind) {
   openDialog(directoryName(row), `<dl class="details">${details.filter(([, value]) => value).map(([label,value]) => `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd>`).join('')}</dl>${contactLinks(row.phone)}
     ${kind === 'speakers' ? `<h3>Repertorio</h3><div class="legend">${chips || '<span class="meta">Sin bosquejos en el repertorio.</span>'}</div>` : ''}
     ${kind !== 'arrangements' ? `<h3>Actividad en la agenda</h3>${history.length ? history.map(item => entry(item,'status')).join('') : empty('Sin actividades registradas.')}` : ''}
-    <div class="dialog-actions">${button('Editar ficha', { action: 'directory-edit', value: id, symbol: 'Pencil', variant: 'primary' })}</div>`);
+    <div class="dialog-actions">${kind === 'congregations' && directory.records.settings[0]?.local_congregation_id === id ? '' : button('Eliminar ficha', { action: 'directory-delete', value: id, symbol: 'Trash2', variant: 'danger' })}${button('Editar ficha', { action: 'directory-edit', value: id, symbol: 'Pencil', variant: 'primary' })}</div>`);
 }
 
 function scheduleRow(row = {}) {
@@ -128,7 +137,7 @@ function directoryEditor(id = '') {
   const row = directory.records?.[kind].find(item => item.id === id);
   if (!directory.records || (id && !row)) return;
   const field = (label, name, value = '', attrs = '') => `<label class="field">${label}<input name="${name}" value="${escapeHtml(value)}" ${attrs}></label>`;
-  const congregations = directory.records.congregations.map(item => [item.id,item.name]);
+  const congregations = directory.records.congregations.filter(item => item.id === row?.congregation_id || !isDirectoryArchived('congregations',item.id)).map(item => [item.id,item.name]);
   const groups = kind === 'congregations' ? '' : `<label class="field">Congregación<select name="congregation_id"${kind === 'speakers' ? ' required' : ''}>${options([['', kind === 'speakers' ? 'Elige una congregación' : 'Sin congregación'], ...congregations], row?.congregation_id ?? '')}</select></label>`;
   openDialog(id ? 'Editar ficha' : directoryKinds[kind].newLabel, `<form id="directory-form" data-id="${escapeHtml(id)}" data-kind="${kind}"><div class="form-grid">
     ${field(kind === 'arrangements' ? 'Encargado' : 'Nombre','name',row ? directoryName(row) : '', 'required maxlength="120"')}${groups}
@@ -202,10 +211,36 @@ async function fillAgendaSuggestions(form) {
   const congregation = keyText(form.elements.congregation.value);
   const localId = directory.records.settings[0]?.local_congregation_id;
   const speakerRoster = directory.records.speakers.filter(speaker => {
-    if (!speaker.active) return false;
+    if (!speaker.active || isDirectoryArchived('speakers',speaker.id) || isDirectoryArchived('congregations',speaker.congregation_id)) return false;
     if (kind === 'outgoing' && localId) return speaker.congregation_id === localId;
     return kind !== 'local' || !congregation || keyText(congregationName(speaker.congregation_id)) === congregation;
   });
-  form.querySelector('#agenda-congregations').innerHTML = directory.records.congregations.map(row => `<option value="${escapeHtml(row.name)}"></option>`).join('');
+  form.querySelector('#agenda-congregations').innerHTML = directory.records.congregations.filter(row => !isDirectoryArchived('congregations',row.id)).map(row => `<option value="${escapeHtml(row.name)}"></option>`).join('');
   form.querySelector('#agenda-speakers').innerHTML = [...new Set(speakerRoster.map(row => row.name))].map(name => `<option value="${escapeHtml(name)}"></option>`).join('');
 }
+
+document.addEventListener('click', async event => {
+  const control = event.target.closest('[data-action="directory-delete"], [data-action="directory-confirm-delete"]');
+  if (!control || cloud.mode !== 'private' || directory.busy) return;
+  const id = control.dataset.value;
+  if (control.dataset.action === 'directory-delete') {
+    openDialog('Eliminar ficha', `<p>La ficha saldrá del directorio. Las actividades asociadas se conservarán en la agenda y el historial.</p><div class="dialog-actions">${button('Volver', {action:'directory-detail',value:id})}${button('Sí, eliminar', {action:'directory-confirm-delete',value:id,variant:'danger'})}</div>`);
+    return;
+  }
+  const generation = cloud.generation;
+  directory.busy = true;
+  control.disabled = true;
+  try {
+    const saved = await cloudRequest('/rest/v1/rpc/lagos_archive_directory', {method:'POST',payload:{p_kind:directory.kind,p_id:id}});
+    if (saved !== id) throw new Error('Supabase no confirmó la eliminación.');
+    if (generation !== cloud.generation) return;
+    dialog.close();
+    await showDirectory();
+    if (generation === cloud.generation) announce('Ficha eliminada del directorio.');
+  } catch (error) {
+    if (generation === cloud.generation) announce(error.code === 'PGRST202' ? 'Aplica el SQL de eliminación de fichas en Supabase.' : directoryError(error));
+  } finally {
+    if (generation === cloud.generation) directory.busy = false;
+    control.disabled = false;
+  }
+});
