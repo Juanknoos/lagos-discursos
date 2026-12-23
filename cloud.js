@@ -10,8 +10,9 @@ class SupabaseRequestError extends Error {
   }
 }
 
-async function supabaseRequest(path, { method = 'GET', payload, token } = {}) {
+async function supabaseRequest(path, { method = 'GET', payload, token, prefer } = {}) {
   const headers = { apikey: supabaseProject.publishableKey, Accept: 'application/json' };
+  if (prefer) headers.Prefer = prefer;
   if (token) headers.Authorization = `Bearer ${token}`;
   if (payload !== undefined) headers['Content-Type'] = 'application/json';
   let response;
@@ -80,7 +81,7 @@ async function readCloudRows(resource, columns, order) {
 }
 
 async function loadCloudData() {
-  const outlines = await readCloudRows('outlines', 'number,title,excluded', 'number.asc');
+  const outlines = await readCloudRows('outlines', 'number,title,notes,excluded', 'number.asc');
   if (!outlines.length) throw new Error('Esta cuenta todavía no tiene acceso al catálogo. Comprueba el User UID autorizado en Supabase.');
   if (outlines.length !== CATALOG_SIZE) throw new Error('El catálogo de Supabase está incompleto. Debe contener 194 bosquejos.');
   const columns = 'id,date,time,title,status,outline_number,notes,updated_at,speaker_id,speaker:speakers(name)';
@@ -92,6 +93,7 @@ async function loadCloudData() {
   const kinds = { local, outgoing, event: events };
   return {
     titles: Object.fromEntries(outlines.filter(item => item.title).map(item => [item.number, item.title])),
+    outlineNotes: Object.fromEntries(outlines.filter(item => item.notes).map(item => [item.number, item.notes])),
     excluded: outlines.filter(item => item.excluded).map(item => item.number),
     records: Object.entries(kinds).flatMap(([kind, rows]) => rows.map(row => ({
       id: `${kind}:${row.id}`, kind, date: row.date, time: row.time?.slice(0, 5) ?? '',

@@ -229,15 +229,35 @@ function outlineDetail(number) {
   const item = summarize(data).catalog[number - 1];
   if (!item) return;
   const recordLinks = list => list.length ? `<ul class="detail-list">${list.map(record => `<li>${escapeHtml(formatDate(record.date, longDate))}</li>`).join('')}</ul>` : '<p class="meta">Sin registros</p>';
-  if (cloud.mode === 'private') {
-    openDialog(`Bosquejo ${outlineNumber(item.number)}`, `${badge(labels[item.state], outlineTones[item.state])}${item.title ? `<h3>${escapeHtml(item.title)}</h3>` : ''}<h3>Presentaciones en Lagos (${item.past.length})</h3>${recordLinks(item.past)}<h3>Fechas programadas</h3>${recordLinks(item.planned)}<div class="dialog-actions">${button('Programar', { action: 'plan-outline', value: item.number, symbol: 'CalendarDays', variant: 'primary' })}</div>`);
-    return;
-  }
   openDialog(`Bosquejo ${outlineNumber(item.number)}`, `${badge(labels[item.state], outlineTones[item.state])}
     <form id="outline-form" data-number="${item.number}"><label class="field" style="margin-top:12px">Título opcional<input name="title" maxlength="160" value="${escapeHtml(item.title)}"></label>
-    <div class="dialog-actions"><button type="submit" class="btn">Guardar título</button></div></form>
+    ${cloud.mode === 'private' ? `<label class="field">Observaciones<textarea name="notes" maxlength="1000" rows="3">${escapeHtml(data.outlineNotes?.[number])}</textarea></label>` : ''}
+    <div class="dialog-actions"><button type="submit" class="btn">${cloud.mode === 'private' ? 'Guardar cambios' : 'Guardar título'}</button></div></form>
     <h3>Presentaciones en Lagos (${item.past.length})</h3>${recordLinks(item.past)}<h3 style="margin-top:10px">Fechas programadas</h3>${recordLinks(item.planned)}
     <div class="dialog-actions">${button(item.state === 'excluded' ? 'Reincorporar' : 'Excluir temporalmente', { action: 'exclude', value: item.number })}${button('Programar', { action: 'plan-outline', value: item.number, variant: 'primary', symbol: 'CalendarDays' })}</div>`);
+}
+
+async function savePrivateOutline(number, changes, control, message) {
+  if (cloud.busy) return;
+  const generation = cloud.generation;
+  const owner = dialog.querySelector('.dialog-body');
+  cloud.busy = true;
+  control.disabled = true;
+  try {
+    const rows = await cloudRequest(`/rest/v1/outlines?number=eq.${number}&select=number,title,notes,excluded`, {method:'PATCH',payload:changes,prefer:'return=representation'});
+    const row = rows?.[0];
+    if (row?.number !== number) throw new Error('Supabase no confirmó el cambio del bosquejo.');
+    if (cloud.generation !== generation) return;
+    data = { ...data, titles:{...data.titles,[number]:row.title}, outlineNotes:{...data.outlineNotes,[number]:row.notes}, excluded:[...data.excluded.filter(item=>item!==number), ...(row.excluded ? [number] : [])] };
+    render();
+    if (dialog.open && dialog.querySelector('.dialog-body') === owner) outlineDetail(number);
+    announce(message);
+  } catch (error) {
+    if (cloud.generation === generation) announce(error.message);
+  } finally {
+    if (cloud.generation === generation) cloud.busy = false;
+    control.disabled = false;
+  }
 }
 
 function showConfirmation(record, isDelete) {
@@ -340,6 +360,10 @@ document.addEventListener('click', event => {
     case 'exclude': {
       const number = Number(value);
       const wasExcluded = data.excluded.includes(number);
+      if (cloud.mode === 'private') {
+        void savePrivateOutline(number,{excluded:!wasExcluded},trigger,wasExcluded?'Bosquejo reincorporado.':'Bosquejo excluido temporalmente.');
+        break;
+      }
       const excluded = wasExcluded ? data.excluded.filter(item => item !== number) : [...data.excluded, number];
       const message = wasExcluded ? 'Bosquejo reincorporado.' : 'Bosquejo excluido temporalmente.';
       if (persist({ ...data, excluded }, message, true)) {
@@ -444,6 +468,10 @@ document.addEventListener('submit', event => {
   event.preventDefault();
   const fields = Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, value.trim()]));
   if (form.id === 'outline-form') {
+    if (cloud.mode === 'private') {
+      void savePrivateOutline(Number(form.dataset.number),{title:fields.title || null,notes:fields.notes || null},form.querySelector('[type="submit"]'),'Cambios guardados.');
+      return;
+    }
     const titles = { ...data.titles, [form.dataset.number]: fields.title };
     if (persist({ ...data, titles }, 'Título guardado.', true)) {
       outlineDetail(Number(form.dataset.number));

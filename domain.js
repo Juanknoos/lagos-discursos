@@ -1,4 +1,11 @@
 const CATALOG_SIZE = 194;
+
+function recommendOutlines(catalog) {
+  const unused = catalog.filter(item => item.state === 'unused');
+  if (unused.length) return { items: unused.slice(0,8), repeat: false };
+  const oldest = catalog.filter(item => item.state === 'used').sort((a,b) => compareRecord(a.past[0],b.past[0]) || a.number-b.number);
+  return { items: oldest.slice(0,8), repeat: oldest.length > 0 };
+}
 const STORAGE_KEY = 'lagos.demo.programacion.v1';
 const labels = {
   scheduled: 'Programado', presented: 'Presentado', cancelled: 'Cancelado', rescheduled: 'Reprogramado', imported: 'Sin estado',
