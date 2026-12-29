@@ -1,5 +1,7 @@
 const cloud = { mode: 'login', session: null, busy: false, error: '', staged: null, generation: 0 };
 let refreshRequest = null;
+let rememberCloudSession = false;
+const cloudSessionKey = `lagos.session:${supabaseProject.url}`;
 
 class SupabaseRequestError extends Error {
   constructor(status, code, details) {
@@ -32,6 +34,35 @@ async function supabaseRequest(path, { method = 'GET', payload, token, prefer } 
 function setCloudSession(result) {
   if (!result?.access_token || !result.refresh_token || !Number.isFinite(result.expires_in)) throw new Error('Supabase no devolvió una sesión válida.');
   cloud.session = { access: result.access_token, refresh: result.refresh_token, expires: Date.now() + result.expires_in * 1000 };
+  if (rememberCloudSession) {
+    try { sessionStorage.setItem(cloudSessionKey, JSON.stringify(cloud.session)); } catch { /* Continue in memory. */ }
+  }
+}
+
+async function restoreCloudSession() {
+  if (recoveryOpen || cloud.error) return;
+  let saved;
+  try { saved = JSON.parse(sessionStorage.getItem(cloudSessionKey)); } catch { return; }
+  if (!saved?.access || !saved.refresh || !Number.isFinite(saved.expires)) return;
+  rememberCloudSession = true;
+  cloud.session = saved;
+  cloud.busy = true;
+  render();
+  try {
+    data = await loadCloudData();
+    cloud.mode = 'private';
+    void refreshDashboard();
+  } catch (error) {
+    if (error instanceof SupabaseRequestError || error.message.includes('acceso al catálogo')) {
+      leaveCloud('Vuelve a iniciar sesión para acceder a LAGOS.');
+    } else {
+      cloud.session = null;
+      cloud.error = 'No se pudo restaurar la sesión. Comprueba la conexión y recarga la página.';
+    }
+  } finally {
+    cloud.busy = false;
+    render();
+  }
 }
 
 async function cloudToken(force = false, rejectedToken = '') {
@@ -166,6 +197,8 @@ async function saveCloudActivity(action, original, draft, control) {
 }
 
 function leaveCloud(message = '') {
+  rememberCloudSession = false;
+  try { sessionStorage.removeItem(cloudSessionKey); } catch { /* The in-memory session is also cleared. */ }
   cloud.generation++;
   cloud.session = null;
   cloud.staged = null;
@@ -189,6 +222,7 @@ async function signInCloud(form) {
   if (cloud.busy) return;
   const email = form.elements.email.value.trim();
   const password = form.elements.password.value;
+  rememberCloudSession = form.elements.remember.checked;
   form.elements.password.value = '';
   cloud.busy = true;
   cloud.error = '';
@@ -258,6 +292,6 @@ async function importCloudWorkbook() {
 
 function loginScreen() {
   return `<main class="login-shell"><div class="login-art"><span class="brand-mark">${icon('Waves')}</span><h1>LAGOS</h1><p>Gestión de discursos públicos</p></div><section class="login-panel" aria-labelledby="login-title">${recoveryOpen ? recoveryContent() : `<h2 id="login-title">Iniciar sesión</h2><p class="meta">Usa la cuenta autorizada de la congregación.</p>
-    <form id="login-form"><label class="field">Correo<input type="email" name="email" autocomplete="username" required${cloud.busy ? ' disabled' : ''}></label><label class="field">Contraseña<input type="password" name="password" autocomplete="current-password" required${cloud.busy ? ' disabled' : ''}></label><button type="submit" class="btn primary"${cloud.busy ? ' disabled' : ''}>${cloud.busy ? 'Conectando…' : 'Entrar a LAGOS'}</button></form>
+    <form id="login-form"><label class="field">Correo<input type="email" name="email" autocomplete="username" required${cloud.busy ? ' disabled' : ''}></label><label class="field">Contraseña<input type="password" name="password" autocomplete="current-password" required${cloud.busy ? ' disabled' : ''}></label><label class="import-check"><input type="checkbox" name="remember" checked> Mantener sesión al recargar</label><button type="submit" class="btn primary"${cloud.busy ? ' disabled' : ''}>${cloud.busy ? 'Conectando…' : 'Entrar a LAGOS'}</button></form>
     ${cloud.error ? `<p class="warning" role="alert">${escapeHtml(cloud.error)}</p>` : ''}${cloud.busy ? '' : `<div class="toolbar">${button('Olvidé mi contraseña', { action: 'recovery-open', variant: 'flat' })}${button('Abrir agenda de ejemplo', { action: 'open-demo', variant: 'flat' })}</div>`}`}</section></main>`;
 }

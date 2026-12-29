@@ -513,3 +513,4 @@ try {
 } catch { /* Use the initial theme if storage is unavailable. */ }
 detectRecovery();
 render();
+void restoreCloudSession();
