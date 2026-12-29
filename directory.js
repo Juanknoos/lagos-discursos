@@ -157,6 +157,8 @@ function directoryEditor(id = '') {
   const field = (label, name, value = '', attrs = '') => `<label class="field">${label}<input name="${name}" value="${escapeHtml(value)}" ${attrs}></label>`;
   const existingId = row?.congregation_id;
   const congregations = congregationChoices().map(item => [existingId && keyText(congregationName(existingId)) === keyText(item.label) ? existingId : item.id,item.label]);
+  const localId = directory.records.settings[0]?.local_congregation_id;
+  if (kind === 'speakers' && localId && !congregations.some(([id]) => id === localId)) congregations.push([localId,'Lagos (oradores locales)']);
   if (existingId && !congregations.some(([id]) => id === existingId)) congregations.push([existingId,congregationName(existingId)]);
   const groups = kind === 'congregations' ? '' : `<label class="field">Congregación<select name="congregation_id"${kind === 'speakers' ? ' required' : ''}>${options([['', kind === 'speakers' ? 'Elige una congregación' : 'Sin congregación'], ...congregations], row?.congregation_id ?? '')}</select></label>`;
   openDialog(id ? 'Editar ficha' : directoryKinds[kind].newLabel, `<form id="directory-form" data-id="${escapeHtml(id)}" data-kind="${kind}"><div class="form-grid">
@@ -231,7 +233,8 @@ async function fillAgendaSuggestions(form) {
   const congregation = keyText(form.elements.congregation.value);
   const localId = directory.records.settings[0]?.local_congregation_id;
   const speakerRoster = directory.records.speakers.filter(speaker => {
-    if (!speaker.active || isDirectoryArchived('speakers',speaker.id) || isDirectoryArchived('congregations',speaker.congregation_id)) return false;
+    if (!speaker.active || isDirectoryArchived('speakers',speaker.id)) return false;
+    if (speaker.congregation_id !== localId && isDirectoryArchived('congregations',speaker.congregation_id)) return false;
     if (kind === 'outgoing' && localId) return speaker.congregation_id === localId;
     return kind !== 'local' || !congregation || keyText(congregationName(speaker.congregation_id)) === congregation;
   });
