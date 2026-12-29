@@ -186,7 +186,7 @@ function recordEditor(record = {}, defaults = {}) {
     <label class="field">Fecha<input type="date" name="date" required value="${value('date') || today}"></label>
     <label class="field">Hora opcional<input type="time" name="time" value="${value('time')}"></label>
     <label class="field" data-talk>Orador<input name="speaker" list="agenda-speakers" maxlength="120" value="${value('speaker')}"></label><datalist id="agenda-speakers"></datalist>
-    <label class="field" data-talk>Congregación<input name="congregation" list="agenda-congregations" maxlength="120" value="${value('congregation')}"></label><datalist id="agenda-congregations"></datalist>
+    <label class="field" data-talk>Congregación${defaults.directoryConference ? `<select name="congregation" required>${options([['','Elige una congregación'], ...congregationChoices().map(row=>[row.name,row.label])],'')}</select>` : `<input name="congregation" list="agenda-congregations" maxlength="120" value="${value('congregation')}">`}</label><datalist id="agenda-congregations"></datalist>
     <label class="field" data-talk>Bosquejo<input type="number" name="outline" min="1" max="194" step="1" value="${value('outline')}"></label>
     <label class="field">Título<input name="title" maxlength="160" value="${value('title')}"></label>
     <label class="field full">Observaciones<textarea name="notes" rows="3" maxlength="1000">${value('notes')}</textarea></label></div>
@@ -339,6 +339,7 @@ document.addEventListener('click', event => {
       render();
       break;
     case 'directory-refresh': void showDirectory(); break;
+    case 'directory-conference': recordEditor({}, {kind:'outgoing',directoryConference:true}); break;
     case 'directory-detail': directoryDetail(value); break;
     case 'directory-new': directoryEditor(); break;
     case 'directory-edit': directoryEditor(value); break;

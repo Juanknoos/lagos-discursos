@@ -67,7 +67,24 @@ function isDirectoryArchived(kind,id) {
 }
 
 function congregationName(id) {
-  return directory.records?.congregations.find(row => row.id === id)?.name ?? 'Sin congregación';
+  const row = directory.records?.congregations.find(item => item.id === id);
+  return row ? congregationDisplayName(row.name) : 'Sin congregación';
+}
+
+function congregationDisplayName(name) {
+  return name.replace(/\s+(?:[-–—]\s*)?(?:\((?:oradores|arreglos)\)|oradores|arreglos)\s*$/i, '').trim() || name;
+}
+
+function congregationChoices() {
+  const choices = new Map();
+  for (const row of directory.records?.congregations ?? []) {
+    if (isDirectoryArchived('congregations', row.id)) continue;
+    const label = congregationDisplayName(row.name);
+    const key = keyText(label);
+    const previous = choices.get(key);
+    if (!previous || (label === row.name && previous.label !== previous.name)) choices.set(key, { ...row, label });
+  }
+  return [...choices.values()].sort((a,b) => a.label.localeCompare(b.label,'es'));
 }
 
 function contactLinks(phone) {
@@ -76,22 +93,22 @@ function contactLinks(phone) {
 }
 
 function directoryRows() {
-  const rows = directory.records?.[directory.kind] ?? [];
+  const rows = directory.kind === 'congregations' ? congregationChoices() : directory.records?.[directory.kind] ?? [];
   const query = keyText(directory.query);
   const matching = rows.filter(row => {
     if (isDirectoryArchived(directory.kind,row.id)) return false;
-    const details = [directoryName(row), row.phone, row.location, row.raw_meeting_schedule, row.congregation_id ? congregationName(row.congregation_id) : ''];
+    const details = [row.label || directoryName(row), row.phone, row.location, row.raw_meeting_schedule, row.congregation_id ? congregationName(row.congregation_id) : ''];
     return keyText(details.filter(Boolean).join(' ')).includes(query);
   });
   if (!matching.length) return empty(query ? 'No encontramos coincidencias.' : 'Todavía no hay registros en este directorio.');
   return `<div class="directory-rows">${matching.map(row => {
     const description = directory.kind === 'congregations' ? row.location : congregationName(row.congregation_id);
-    return `<button type="button" class="entry directory-entry" data-action="directory-detail" data-value="${escapeHtml(row.id)}"><span class="glyph tone-blue">${icon(directoryKinds[directory.kind].icon)}</span><span><strong>${escapeHtml(directoryName(row))}</strong>${description ? `<span class="meta">${escapeHtml(description)}</span>` : ''}</span>${row.active === false ? badge('Inactivo','slate') : ''}</button>`;
+    return `<button type="button" class="entry directory-entry" data-action="directory-detail" data-value="${escapeHtml(row.id)}"><span class="glyph tone-blue">${icon(directoryKinds[directory.kind].icon)}</span><span><strong>${escapeHtml(row.label || directoryName(row))}</strong>${description ? `<span class="meta">${escapeHtml(description)}</span>` : ''}</span>${row.active === false ? badge('Inactivo','slate') : ''}</button>`;
   }).join('')}</div>`;
 }
 
 function directoryView() {
-  return `${heading('Directorios', 'Congregaciones, oradores y contactos de arreglos')}
+  return `${heading('Directorios', 'Congregaciones, oradores y contactos de arreglos', directory.kind === 'arrangements' && directory.records ? button('Programar conferencia', {action:'directory-conference',symbol:'CalendarDays',variant:'primary'}) : '')}
     <div class="directory-tabs toolbar" aria-label="Secciones del directorio">${Object.entries(directoryKinds).map(([key, item]) => button(item.title, { action: 'directory-tab', value: key, symbol: item.icon, variant: directory.kind === key ? 'primary' : '' })).join('')}</div>
     <section class="panel padded"><div class="section-title"><h2>${directoryKinds[directory.kind].title}</h2><div class="toolbar">${button('Actualizar', { action: 'directory-refresh' })}${directory.records && !directory.busy ? button(directoryKinds[directory.kind].newLabel, { action: 'directory-new', symbol: 'Plus', variant: 'primary' }) : ''}</div></div>
     ${directory.error ? `<p class="warning" role="alert">${escapeHtml(directory.error)}</p>` : ''}${directory.busy ? '<p role="status" class="meta">Consultando directorios…</p>' : ''}
@@ -101,11 +118,12 @@ function directoryView() {
 function directoryDetail(id, kind = directory.kind) {
   const row = directory.records?.[kind].find(item => item.id === id);
   if (!row) return;
+  const sameCongregation = itemId => itemId != null && keyText(congregationName(itemId)) === keyText(congregationName(id));
   const details = [];
   const chips = row.repertoire?.map(item => item.outline_number).sort((a,b) => a-b).map(item => badge(outlineNumber(item), 'blue')).join('') ?? '';
   if (kind === 'congregations') {
-    const speakers = directory.records.speakers.filter(item => item.congregation_id === id);
-    const contacts = directory.records.arrangements.filter(item => item.congregation_id === id);
+    const speakers = directory.records.speakers.filter(item => sameCongregation(item.congregation_id) && !isDirectoryArchived('speakers',item.id));
+    const contacts = directory.records.arrangements.filter(item => sameCongregation(item.congregation_id) && !isDirectoryArchived('arrangements',item.id));
     details.push(['Ubicación', row.location], ['Oradores', speakers.map(item => item.name).join(', ')], ['Arreglos', contacts.map(item => item.contact_name).join(', ')]);
   } else {
     details.push(['Congregación',congregationName(row.congregation_id)], ['Teléfono',row.phone]);
@@ -115,14 +133,14 @@ function directoryDetail(id, kind = directory.kind) {
     } else details.push(['Estado',row.active ? 'Activo' : 'Inactivo']);
   }
   details.push(['Notas',row.notes]);
-  const history = kind === 'speakers' || kind === 'congregations' ? data.records.filter(item => kind === 'speakers' ? item.speakerId === id : item.congregationId === id).sort((a,b) => compareRecord(b,a)) : [];
+  const history = kind === 'speakers' || kind === 'congregations' ? data.records.filter(item => kind === 'speakers' ? item.speakerId === id : sameCongregation(item.congregationId)).sort((a,b) => compareRecord(b,a)) : [];
   if (kind === 'speakers') {
     const last = history.find(item => item.status === 'presented');
     const next = history.filter(item => item.status === 'scheduled' && item.date >= today).sort(compareRecord)[0];
     if (last) details.push(['Última presentación', formatDate(last.date,longDate)]);
     if (next) details.push(['Próxima actividad', formatDate(next.date,longDate)]);
   }
-  openDialog(directoryName(row), `<dl class="details">${details.filter(([, value]) => value).map(([label,value]) => `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd>`).join('')}</dl>${contactLinks(row.phone)}
+  openDialog(kind === 'congregations' ? congregationName(id) : directoryName(row), `<dl class="details">${details.filter(([, value]) => value).map(([label,value]) => `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd>`).join('')}</dl>${contactLinks(row.phone)}
     ${kind === 'speakers' ? `<h3>Repertorio</h3><div class="legend">${chips || '<span class="meta">Sin bosquejos en el repertorio.</span>'}</div>` : ''}
     ${kind !== 'arrangements' ? `<h3>Actividad en la agenda</h3>${history.length ? history.map(item => entry(item,'status')).join('') : empty('Sin actividades registradas.')}` : ''}
     <div class="dialog-actions">${kind === 'congregations' && directory.records.settings[0]?.local_congregation_id === id ? '' : button('Eliminar ficha', { action: 'directory-delete', value: id, symbol: 'Trash2', variant: 'danger' })}${button('Editar ficha', { action: 'directory-edit', value: id, symbol: 'Pencil', variant: 'primary' })}</div>`);
@@ -137,7 +155,9 @@ function directoryEditor(id = '') {
   const row = directory.records?.[kind].find(item => item.id === id);
   if (!directory.records || (id && !row)) return;
   const field = (label, name, value = '', attrs = '') => `<label class="field">${label}<input name="${name}" value="${escapeHtml(value)}" ${attrs}></label>`;
-  const congregations = directory.records.congregations.filter(item => item.id === row?.congregation_id || !isDirectoryArchived('congregations',item.id)).map(item => [item.id,item.name]);
+  const existingId = row?.congregation_id;
+  const congregations = congregationChoices().map(item => [existingId && keyText(congregationName(existingId)) === keyText(item.label) ? existingId : item.id,item.label]);
+  if (existingId && !congregations.some(([id]) => id === existingId)) congregations.push([existingId,congregationName(existingId)]);
   const groups = kind === 'congregations' ? '' : `<label class="field">Congregación<select name="congregation_id"${kind === 'speakers' ? ' required' : ''}>${options([['', kind === 'speakers' ? 'Elige una congregación' : 'Sin congregación'], ...congregations], row?.congregation_id ?? '')}</select></label>`;
   openDialog(id ? 'Editar ficha' : directoryKinds[kind].newLabel, `<form id="directory-form" data-id="${escapeHtml(id)}" data-kind="${kind}"><div class="form-grid">
     ${field(kind === 'arrangements' ? 'Encargado' : 'Nombre','name',row ? directoryName(row) : '', 'required maxlength="120"')}${groups}
